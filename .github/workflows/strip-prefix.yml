@@ -1,0 +1,48 @@
+name: Strip upload prefixes
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+concurrency:
+  group: strip-prefix
+  cancel-in-progress: false
+jobs:
+  strip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rename N-name files back to name (overwrite originals)
+        run: |
+          python3 - <<'PY'
+          import os, re
+          n = 0
+          for root, dirs, files in os.walk('.'):
+              dirs[:] = [d for d in dirs if d not in ('.git', '.github')]
+              for f in files:
+                  m = re.match(r'^\d+-(.+)$', f)
+                  if not m:
+                      continue
+                  src = os.path.join(root, f)
+                  dst = os.path.join(root, m.group(1))
+                  os.replace(src, dst)
+                  print('renamed', src, '->', dst)
+                  n += 1
+          print('total', n)
+          PY
+      - name: Commit
+        run: |
+          git config user.name "release-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A .
+          if git diff --cached --quiet; then echo "nothing to do"; exit 0; fi
+          git commit -m "Strip upload prefixes"
+          git push
+      - name: Rebuild Pages
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" https://api.github.com/repos/${{ github.repository }}/pages/builds || true
